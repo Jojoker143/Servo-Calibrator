@@ -1,0 +1,191 @@
+#include "SerialProtocol.h"
+
+SerialProtocol::SerialProtocol() : initialized(false), commandReady(false), lastCommandTime(0) {}
+
+SerialProtocol::~SerialProtocol() {}
+
+bool SerialProtocol::begin(Robot* robotInstance) {
+    if (!robotInstance) return false;
+    robot = robotInstance;
+    initialized = true;
+    commandBuffer.reserve(64);
+    
+    Serial.println("=== Titan Mk-II Robot Protocol ===");
+    Serial.println("Firmware Version: " FIRMWARE_VERSION);
+    Serial.println("Type HELP for available commands");
+    Serial.println("===================================");
+    return true;
+}
+
+void SerialProtocol::update() {
+    if (!initialized) return;
+    
+    while (Serial.available() > 0) {
+        char c = Serial.read();
+        if (c == '\n' || c == '\r') {
+            if (commandBuffer.length() > 0) {
+                processCommand(commandBuffer);
+                commandBuffer = "";
+            }
+        } else if (c == '\b') {
+            if (commandBuffer.length() > 0) {
+                commandBuffer.remove(commandBuffer.length() - 1);
+            }
+        } else {
+            commandBuffer += c;
+        }
+    }
+    
+    if (commandBuffer.length() > 0 && millis() - lastCommandTime > 1000) {
+        commandBuffer = "";
+        sendError("Command timeout");
+    }
+}
+
+void SerialProtocol::processCommand(const String& cmd) {
+    if (!initialized || !robot) return;
+    lastCommandTime = millis();
+    String command = cmd;
+    command.trim();
+    if (command.length() == 0) return;
+    
+    int spaceIndex = command.indexOf(' ');
+    String cmdName = (spaceIndex == -1) ? command : command.substring(0, spaceIndex);
+    String args = (spaceIndex == -1) ? "" : command.substring(spaceIndex + 1);
+    cmdName.toUpperCase();
+    
+    if (cmdName == "HELP") {
+        printHelp();
+    } else if (cmdName == "PING") {
+        sendResponse("PONG");
+    } else if (cmdName == CMD_MOVE) {
+        handleMove(args);
+    } else if (cmdName == CMD_POSE) {
+        handlePose(args);
+    } else if (cmdName == CMD_HOME) {
+        robot->moveToHome() ? sendResponse("OK: Moved to home position") : sendError("Failed to move to home position");
+    } else if (cmdName == CMD_STAND) {
+        robot->moveToStand() ? sendResponse("OK: Moved to stand pose") : sendError("Failed to move to stand pose");
+    } else if (cmdName == CMD_SIT) {
+        robot->moveToSit() ? sendResponse("OK: Moved to sit pose") : sendError("Failed to move to sit pose");
+    } else if (cmdName == CMD_WALK) {
+        robot->moveToWalk() ? sendResponse("OK: Moved to walk pose") : sendError("Failed to move to walk pose");
+    } else if (cmdName == CMD_BACKWALK) {
+        robot->moveToBackWalk() ? sendResponse("OK: Moved to back walk pose") : sendError("Failed to move to back walk pose");
+    } else if (cmdName == CMD_TURN_LEFT) {
+        robot->moveToTurnLeft() ? sendResponse("OK: Moved to turn left pose") : sendError("Failed to move to turn left pose");
+    } else if (cmdName == CMD_TURN_RIGHT) {
+        robot->moveToTurnRight() ? sendResponse("OK: Moved to turn right pose") : sendError("Failed to move to turn right pose");
+    } else if (cmdName == CMD_SAVE) {
+        robot->saveSettings() ? sendResponse("OK: Settings saved to EEPROM") : sendError("Failed to save settings");
+    } else if (cmdName == CMD_LOAD) {
+        robot->loadSettings() ? sendResponse("OK: Settings loaded from EEPROM") : sendError("Failed to load settings");
+    } else if (cmdName == CMD_RESET) {
+        robot->resetSettings() ? sendResponse("OK: Settings reset to defaults") : sendError("Failed to reset settings");
+    } else if (cmdName == CMD_STATUS) {
+        sendResponse(robot->getStatusJSON());
+    } else if (cmdName == "SHOW") {
+        robot->printStatus();
+        sendResponse("OK: Status displayed");
+    } else {
+        sendError("Unknown command: " + cmdName);
+    }
+}
+
+void SerialProtocol::handleMove(const String& args) {
+    if (args.length() == 0) {
+        sendError("Missing arguments for MOVE");
+        return;
+    }
+    
+    int startPos = 0;
+    while (startPos < args.length()) {
+        int commaPos = args.indexOf(',', startPos);
+        String pair = (commaPos == -1) ? args.substring(startPos) : args.substring(startPos, commaPos);
+        startPos = (commaPos == -1) ? args.length() : commaPos + 1;
+        
+        int colonPos = pair.indexOf(':');
+        if (colonPos == -1) {
+            sendError("Invalid format in MOVE: " + pair);
+            continue;
+        }
+        
+        int channel = pair.substring(0, colonPos).toInt();
+        int angle = pair.substring(colonPos + 1).toInt();
+        
+        if (channel >= 0 && channel < 16) {
+            robot->setServoAngle(channel, angle) ? 
+                sendResponse("OK: Servo " + String(channel) + " set to " + String(angle) + "°") :
+                sendError("Failed to set servo " + String(channel));
+        } else {
+            sendError("Invalid channel: " + String(channel));
+        }
+    }
+}
+
+void SerialProtocol::handlePose(const String& args) {
+    if (args.length() == 0) {
+        sendError("Missing arguments for POSE");
+        return;
+    }
+    
+    int angles[8];
+    int count = 0;
+    int startPos = 0;
+    
+    while (startPos < args.length() && count < 8) {
+        int commaPos = args.indexOf(',', startPos);
+        String token = (commaPos == -1) ? args.substring(startPos) : args.substring(startPos, commaPos);
+        startPos = (commaPos == -1) ? args.length() : commaPos + 1;
+        angles[count++] = token.toInt();
+    }
+    
+    if (count == 8) {
+        robot->executePose(angles, count) ? 
+            sendResponse("OK: Pose executed successfully") : 
+            sendError("Failed to execute pose");
+    } else {
+        sendError("Invalid number of angles. Expected 8, got " + String(count));
+    }
+}
+
+void SerialProtocol::sendResponse(const String& response) {
+    Serial.println("RESP:" + response);
+}
+
+void SerialProtocol::sendError(const String& error) {
+    Serial.println("ERR:" + error);
+}
+
+bool SerialProtocol::sendCommand(const String& command) {
+    if (!initialized) return false;
+    processCommand(command);
+    return true;
+}
+
+void SerialProtocol::printHelp() {
+    Serial.println("=== Available Commands ===");
+    Serial.println("PING                    - Check connection");
+    Serial.println("MOVE ch:angle,ch:angle - Move servo(s)");
+    Serial.println("POSE a1,a2,...,a8      - Execute pose");
+    Serial.println("HOME                   - Move to home position");
+    Serial.println("STAND                  - Execute stand pose");
+    Serial.println("SIT                    - Execute sit pose");
+    Serial.println("WALK                   - Execute walk pose");
+    Serial.println("BACKWALK               - Execute back walk pose");
+    Serial.println("TURNLEFT               - Execute turn left pose");
+    Serial.println("TURNRIGHT              - Execute turn right pose");
+    Serial.println("SAVE                   - Save settings to EEPROM");
+    Serial.println("LOAD                   - Load settings from EEPROM");
+    Serial.println("RESET                  - Reset settings to defaults");
+    Serial.println("STATUS                 - Get robot status (JSON)");
+    Serial.println("SHOW                   - Show detailed status");
+    Serial.println("HELP                   - Show this help");
+    Serial.println("=== Examples ===");
+    Serial.println("MOVE 0:90,1:45,2:135");
+    Serial.println("POSE 90,90,90,90,90,90,90,90");
+    Serial.println("=== Note ===");
+    Serial.println("Servo Channels: 0-15 (8 servos available)");
+    Serial.println("Angles: 0-180 degrees");
+    Serial.println("===================================");
+}
