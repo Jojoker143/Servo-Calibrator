@@ -76,7 +76,7 @@ Servo-Calibrator/
 Clone the repository
 
 ```bash
-git clone https://github.com/Jojoker143/Servo-Calibrator.git
+git clone https://github.com/shreekamesh/Servo-Calibrator.git
 ```
 
 Open the project
@@ -149,7 +149,7 @@ This project is licensed under the MIT License.
 
 **Thunar**
 
-GitHub: https://github.com/Jojoker143
+GitHub: https://github.com/shreekamesh
 
 ---
 
